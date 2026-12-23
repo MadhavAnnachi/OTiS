@@ -29,6 +29,8 @@ directly comparable.
 
 from __future__ import annotations
 
+import math
+import numbers
 import time
 
 import jax
@@ -41,6 +43,56 @@ try:
 except ImportError:
     import config
     from simulator import rk4_step, simulate, terminal_map
+
+
+# Numerical tolerance allowed above |u| <= max_thrust before rejecting a plan.
+# Only overshoot within this tolerance is clipped prior to simulation.
+CONTROL_BOUND_TOL = 1e-6
+
+
+def validate_lambda_fuel(lambda_fuel) -> float:
+    """Validate fuel weight lambda: must be a finite, strictly positive real number."""
+
+    if isinstance(lambda_fuel, bool) or not isinstance(lambda_fuel, numbers.Real):
+        raise ValueError(f"lambda_fuel must be a positive finite number, got {lambda_fuel!r}")
+    value = float(lambda_fuel)
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(f"lambda_fuel must be a positive finite number, got {lambda_fuel!r}")
+    return value
+
+
+def _validate_max_thrust(max_thrust) -> float:
+    if isinstance(max_thrust, bool) or not isinstance(max_thrust, numbers.Real):
+        raise ValueError(f"max_thrust must be a positive finite number, got {max_thrust!r}")
+    value = float(max_thrust)
+    if not math.isfinite(value) or value <= 0.0:
+        raise ValueError(f"max_thrust must be a positive finite number, got {max_thrust!r}")
+    return value
+
+
+def enforce_control_bounds(
+    controls,
+    max_thrust: float = config.MAX_THRUST,
+    tol: float = CONTROL_BOUND_TOL,
+):
+    """Validate finite controls and reject violations beyond numerical tolerance.
+
+    Returns ``(clipped_controls_float64, max_violation_pre_clip)``.
+    """
+
+    max_thrust = _validate_max_thrust(max_thrust)
+    u = np.asarray(controls, dtype=np.float64)
+    if u.ndim != 3 or u.shape[2] != 2:
+        raise ValueError(f"controls must have shape (B, N, 2), got {u.shape}")
+    if not np.all(np.isfinite(u)):
+        raise ValueError("controls contain non-finite values")
+    max_violation = max(0.0, float(np.max(np.abs(u)) - max_thrust)) if u.size else 0.0
+    if max_violation > tol:
+        raise ValueError(
+            f"control bound violation {max_violation:.3e} exceeds tolerance {tol:.1e} "
+            f"for |u| <= {max_thrust}"
+        )
+    return np.clip(u, -max_thrust, max_thrust), max_violation
 
 
 # --------------------------------------------------------------------------
@@ -74,6 +126,8 @@ def qp_solve_exact(
     on s ∈ [min(0,r), max(0,r)] converges to the unique optimum.
     """
 
+    lambda_fuel = validate_lambda_fuel(lambda_fuel)
+    max_thrust = _validate_max_thrust(max_thrust)
     b, _c, horizon = terminal_map(n_steps, dt)
     r = _residual_target(x0s, goals, horizon)  # (B, 2)
     lo = np.minimum(0.0, r)
@@ -118,6 +172,8 @@ class ConvexGuidance:
 
         import cvxpy as cp
 
+        lambda_fuel = validate_lambda_fuel(lambda_fuel)
+        max_thrust = _validate_max_thrust(max_thrust)
         b_unit, c, horizon = terminal_map(n_steps, dt)
         b = b_unit if b is None else np.asarray(b, dtype=np.float64)
         self.horizon = horizon
@@ -196,13 +252,35 @@ def _score_one(controls, x0, goal, lambda_fuel):
 score_batch = jax.jit(jax.vmap(_score_one, in_axes=(0, 0, 0, None)))
 
 
-def score(controls, x0s, goals, lambda_fuel: float = config.LAMBDA_FUEL):
-    """Score a batch of plans in the project simulator. Returns a dict of arrays."""
+def score(
+    controls,
+    x0s,
+    goals,
+    lambda_fuel: float = config.LAMBDA_FUEL,
+    max_thrust: float = config.MAX_THRUST,
+    bound_tol: float = CONTROL_BOUND_TOL,
+):
+    """Score a batch of plans in the project simulator with uniform bound checks."""
 
+    lambda_fuel = validate_lambda_fuel(lambda_fuel)
+    max_thrust = _validate_max_thrust(max_thrust)
+    clipped, max_violation = enforce_control_bounds(controls, max_thrust=max_thrust, tol=bound_tol)
+    x0_arr = np.asarray(x0s, dtype=np.float64)
+    g_arr = np.asarray(goals, dtype=np.float64)
+    if x0_arr.ndim != 2 or x0_arr.shape[1] != 4:
+        raise ValueError(f"x0s must have shape (B, 4), got {x0_arr.shape}")
+    if g_arr.ndim != 2 or g_arr.shape[1] != 2:
+        raise ValueError(f"goals must have shape (B, 2), got {g_arr.shape}")
+    if clipped.shape[0] != x0_arr.shape[0] or clipped.shape[0] != g_arr.shape[0]:
+        raise ValueError(
+            f"batch mismatch: controls {clipped.shape[0]}, x0s {x0_arr.shape[0]}, goals {g_arr.shape[0]}"
+        )
+    if not np.all(np.isfinite(x0_arr)) or not np.all(np.isfinite(g_arr)):
+        raise ValueError("x0s or goals contain non-finite values")
     loss, miss, fuel, dv, final, path = score_batch(
-        jnp.asarray(controls, dtype=jnp.float32),
-        jnp.asarray(x0s, dtype=jnp.float32),
-        jnp.asarray(goals, dtype=jnp.float32),
+        jnp.asarray(clipped, dtype=jnp.float32),
+        jnp.asarray(x0_arr, dtype=jnp.float32),
+        jnp.asarray(g_arr, dtype=jnp.float32),
         lambda_fuel,
     )
     return {
@@ -212,4 +290,5 @@ def score(controls, x0s, goals, lambda_fuel: float = config.LAMBDA_FUEL):
         "delta_v": np.asarray(dv, dtype=np.float64),
         "final": np.asarray(final),
         "path": np.asarray(path),
+        "max_control_violation_pre_clip": max_violation,
     }

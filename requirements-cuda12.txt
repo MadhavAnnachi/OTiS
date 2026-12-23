@@ -1,0 +1,3 @@
+# CUDA 12 overlay for Linux/WSL2 machines with an NVIDIA GPU.
+-r requirements.txt
+jax[cuda12]==0.12.0.1

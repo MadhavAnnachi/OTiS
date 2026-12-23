@@ -37,7 +37,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parent
 
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
-        description="OTiS: train a vehicle controller by differentiating through RK4."
+        description="OTiS: train a vehicle controller by differentiating through the exact ZOH transition."
     )
     parser.add_argument("--steps", type=int, default=config.TRAIN_STEPS, help=f"Optimizer updates (default {config.TRAIN_STEPS}).")
     parser.add_argument("--batch-size", type=int, default=config.BATCH_SIZE, help=f"Problems per update (default {config.BATCH_SIZE}).")
@@ -55,9 +55,15 @@ def parse_args(argv=None):
     parser.add_argument("--size", choices=sorted(config.MODEL_SIZES), default=config.DEFAULT_SIZE,
                         help="Network size preset (default large, ~13M parameters).")
     parser.add_argument("--benchmark", action="store_true",
-                        help="Compare the checkpoint with convex optimization and E-guidance; write BENCHMARK.md.")
+                        help="Compare the Rocket checkpoint with convex optimization and E-guidance; write outputs/ under --save-dir (default otis/).")
+    parser.add_argument("--benchmark-folds", type=int, default=config.BENCHMARK_FOLDS,
+                        help=f"Disjoint held-out folds for --benchmark (default {config.BENCHMARK_FOLDS}).")
+    parser.add_argument("--benchmark-cases", type=int, default=config.BENCHMARK_CASES,
+                        help=f"Held-out missions per fold for --benchmark (default {config.BENCHMARK_CASES}).")
+    parser.add_argument("--eval-seed", type=int, default=config.EVAL_SEED,
+                        help=f"Evaluation PRNG seed distinct from training seed (default {config.EVAL_SEED}).")
     parser.add_argument("--export-benchmark", action="store_true",
-                        help="Write exports/benchmark.html (standalone, editable) from the last benchmark run, then exit.")
+                        help="Write outputs/benchmark.html under --save-dir (default otis/) from outputs/benchmark_results.json, then exit.")
     parser.add_argument("--port", type=int, default=8765, help="Web UI port.")
     parser.add_argument("--host", default="127.0.0.1", help="Web UI bind address.")
     parser.add_argument("--autotrain", action="store_true", help="Start training as soon as the UI server starts.")
@@ -496,16 +502,16 @@ def run_checks(args) -> None:
         raise SystemExit(f"position mismatch {final[:2]} vs {expected_p}")
     if not np.allclose(np.asarray(final[2:]), np.asarray(expected_v), atol=1e-4):
         raise SystemExit(f"velocity mismatch {final[2:]} vs {expected_v}")
-    # A single RK4 step matches the closed form too.
+    # A single exact transition step matches the closed form too.
     one = rk4_step(x0, controls[0], dt)
     one_p = 0.5 * controls[0] * dt * dt
     one_v = controls[0] * dt
     if not np.allclose(np.asarray(one[:2]), np.asarray(one_p), atol=1e-5):
-        raise SystemExit(f"rk4 position {one[:2]} vs {one_p}")
+        raise SystemExit(f"exact transition position {one[:2]} vs {one_p}")
     if not np.allclose(np.asarray(one[2:]), np.asarray(one_v), atol=1e-5):
-        raise SystemExit(f"rk4 velocity {one[2:]} vs {one_v}")
+        raise SystemExit(f"exact transition velocity {one[2:]} vs {one_v}")
     reach = max_travel_distance()
-    print(f"  RK4 matches the double-integrator closed form. Reach {reach:.3f}.", flush=True)
+    print(f"  Exact transition matches the double-integrator closed form. Reach {reach:.3f}.", flush=True)
 
     print("Gradient check", flush=True)
     key = jax.random.PRNGKey(0)
@@ -577,7 +583,8 @@ def run_checks(args) -> None:
 
     steps = min(args.steps, 300) if args.steps == config.TRAIN_STEPS else args.steps
     print(f"Short train ({steps} steps)", flush=True)
-    check_dir = PACKAGE_ROOT / "outputs" / "check"
+    base_dir = Path(args.save_dir) if args.save_dir else PACKAGE_ROOT
+    check_dir = base_dir / "outputs" / "check"
     checkpoint = check_dir / "best_params.pkl"
     report = check_dir / "demo.png"
     result = train(
@@ -670,16 +677,26 @@ def main(argv=None) -> None:
         except ImportError:
             from evaluate import run_benchmark
         checkpoint, _ = _paths(args)
+        sidecar = checkpoint.with_suffix(".json")
         if not checkpoint.exists():
-            raise SystemExit(f"No checkpoint at {checkpoint}. Train first: python main.py --no-viz")
-        run_benchmark(checkpoint)
+            raise SystemExit(f"No checkpoint at {checkpoint}. Train first: python -m otis --no-viz")
+        if not sidecar.exists():
+            raise SystemExit(f"No checkpoint metadata sidecar at {sidecar}. Train first: python -m otis --no-viz")
+        run_benchmark(
+            checkpoint,
+            n=args.benchmark_cases,
+            folds=args.benchmark_folds,
+            eval_seed=args.eval_seed,
+            save_dir=args.save_dir,
+        )
         return
     if args.export_benchmark:
         try:
             from .export_benchmark import export
         except ImportError:
             from export_benchmark import export
-        export()
+        base_dir = Path(args.save_dir) if args.save_dir else PACKAGE_ROOT
+        export(base_dir / "outputs" / "benchmark_results.json", base_dir / "outputs" / "benchmark.html")
         return
     if args.write_benchmark:
         try:

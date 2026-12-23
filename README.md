@@ -1,144 +1,162 @@
 ## My contributions — Ahan Jaiswal
 
-I developed OTiS with Madhav in the [original repository](https://github.com/MadhavAnnachi/OTiS). My contributions included:
+I developed OTiS with Madhav in the [original repository](https://github.com/MadhavAnnachi/OTiS), contributing the following work.
 
 - Originating the hackathon project idea.
 - Leading the mathematical and physical reasoning behind the simulator and neural network, including understanding the equations and concepts underpinning the project.
-- Implementing the physics reasoning while training the model through our tech stack
+- Implementing the physics reasoning while training the model through our tech stack.
 - Contributing substantially to the UI design.
 
 ---
 
 # OTiS
 
-**Optimized Trajectory Simulator.** The project folder is `OTiS`; the Python package is `otis`.
+**Optimized Trajectory Simulator.** The repository is `OTiS` and the Python package is `otis`.
 
-Live demo: https://otis-site-mu.vercel.app/ (a static copy of the interface; see [The hosted demo](#the-hosted-demo) for what runs there).
+OTiS won first place at CrownHacks and Most Technical from CAIR, listed on the official [Devpost submission](https://devpost.com/software/otis-j2z4q7).
 
-OTiS plans simulated maneuvers for a rocket, a drone (UAV) or a surface boat (USV). You give it a starting position, a starting velocity and a goal. A neural network reads those six numbers and outputs a complete plan in one forward pass: 50 two-axis thrust commands, each held for an equal slice of the mission time. The plan is flown through a differentiable physics simulator, so training gets the exact gradient of the score with respect to every command and uses it to update the network. There is no dataset of expert plans and no reinforcement learning; the simulator generates and grades its own practice missions.
+Live demo is hosted at https://otis-site-mu.vercel.app/ from the separate [MadhavAnnachi/OTiS-site](https://github.com/MadhavAnnachi/OTiS-site) repository (see [The hosted demo](#the-hosted-demo)).
 
-The score balances two things: the squared distance between the final position and the goal, and control effort (the sum of squared thrust commands). Effort is a fuel proxy, not a model of propellant burned. The planner aims for a fly-through, not a landing: there is no requirement on final velocity. Because the dynamics are linear and the commands are box-bounded, the same problem has a provable optimum, which OTiS computes with a convex solver and an exact KKT solver. The neural plan is an approximation, and every plan is checked against that optimum.
+OTiS plans simulated maneuvers for a rocket, a drone (UAV), or a surface boat (USV). Given a starting position, starting velocity, and goal, a neural network maps those six numbers to 50 two-axis thrust commands held evenly across the mission horizon. The differentiable physics simulator computes exact gradients of the objective with respect to every command and updates the network directly from simulator-generated missions.
 
-**You define the vehicle.** Enter mass, thrust, drag, mission time, workspace size and fuel weight, or start from the Rocket, UAV or USV preset. The classical planners re-solve instantly on the plant your numbers define, and one click trains a network on that plant.
+The objective balances squared terminal position error and control effort (sum of squared thrust commands). Effort acts as a fuel proxy with free terminal velocity for a fly-through maneuver. Because the dynamics are linear with box-bounded commands, a convex solver and an exact KKT solver provide the provable optimum for checking every neural plan.
 
-- **[BENCHMARK.md](BENCHMARK.md)**: results against the industry status quo, with numerical deltas and cross-validation.
-- **[SOURCES.md](SOURCES.md)**: every source used, and where the training data comes from.
-- **[RESEARCH.md](RESEARCH.md)**: short talking points for judges.
+Define mass, thrust, drag, mission time, workspace size, and fuel weight in the UI, or pick the Rocket, UAV, or USV preset. The classical planners solve immediately on custom plants, and one click trains a network for those parameters.
 
-## Headline numbers (Rocket preset, 5 × 1,000 unseen missions, ~13 M-parameter network)
+- **[BENCHMARK.md](BENCHMARK.md)** covers the reproducible CPU work-sample evaluation and the archived November 7 RK4 benchmark.
+- **[SOURCES.md](SOURCES.md)** lists references and training data sources.
+- **[RESEARCH.md](RESEARCH.md)** provides short talking points for judges.
 
-These come from the latest benchmark run (2026-11-07), stored in `otis/outputs/benchmark_results.json` and shown in `exports/benchmark.html`.
+## Benchmark
 
-| | OTiS | Convex optimization (status quo) | Apollo E-guidance |
-| --- | --- | --- | --- |
-| Mean objective J | 0.04658 | 0.04658 | 0.04686 |
-| Mean objective vs exact optimum (ratio of means) | +0.0018% | ~0% (it *is* the optimizer) | +0.62% |
-| Mean per-mission gap to the exact optimum | **0.0184%** (95% CI 0.0145–0.0238%) | ~0% | - |
-| p99 per-mission gap | 0.323% | ~0% | - |
-| p99 terminal miss | 0.0329 m | 0.0325 m | < 0.00001 m |
-| One plan | 1.1 ms (CPU) / 1.3 ms (GPU) | 0.96 ms | - |
-| Plans per second, batched on the GPU | ~120,000 (117× convex) | ~1,040 (one at a time) | - |
+The reproducible CPU work sample trains the Rocket `small` network (584,292 parameters) for 3,000 steps with batch size 128 and seed 0 on an Intel Core Ultra 7 255H (Linux x86-64, Python 3.12.3, JAX 0.12.0.1, `cpu:0`, 18.0 s). Across 384 held-out missions (3 folds × 128, eval seed 1), it records mean objective `0.05175` versus `0.04712` for exact KKT (`+9.823%` ratio of means, `6.31%` median and `61.3%` mean per-mission gap), mean miss `0.0392 m` (`79.7%` below `0.05 m`, `93.5%` below `0.10 m`, `100.0%` below `0.50 m`), and `0.0%` wins over E-guidance. Warmed CPU inference measures `0.451 ms` median single-plan (`10` warmup, `300` timed runs) and `53,997 plans/s` batched at 128 (`3` warmup, `10` timed runs), compared with `1.155 ms` median per-mission Clarabel solves across `384` runs (with one untimed CVXPY DPP setup solve per fold). Repeat training produced a byte-identical checkpoint. Full tables, cross-checks, paired velocity sweep, and methodology appear in **[BENCHMARK.md](BENCHMARK.md)**.
 
-E-guidance steers for zero position miss, so it spends about 1.2% more control effort than OTiS on these missions. For one plan at a time the convex solver is about as fast as the network; the network's advantage is batch throughput and constant cost per plan.
+![OTiS Rocket CPU benchmark summary figure](exports/rocket-cpu-velocity-shift.png)
 
-The full tables, including Δ miss, Δ effort, Δ Δv, the out-of-distribution stress test and every cross-check, are in BENCHMARK.md. Regenerate them with `python main.py --benchmark`. This run was recorded before the simulator switched from RK4 to the exact transition described below, and its generated text still says RK4. The Rocket preset has no drag, where RK4 and the exact transition agree to round-off, so the numbers still apply.
+*Figure 1. Summary generated from `exports/rocket-cpu-benchmark.json` covering held-out objective and miss, per-fold optimality gap, and paired velocity sweeps (`1×` to `4×`, 128 missions per level). Under velocity shift relative to exact KKT, median optimality gap rises from `6.598%` (`1×`) to `88.194%` at `3×` and `306.287%` at `4×`, while mean miss grows from `0.0385 m` to `0.5398 m` at `3×` (KKT `0.0435 m`) and `1.2081 m` at `4×` (KKT `0.1983 m`).*
 
-## Setup on this PC (RTX 5070 Ti, Windows 11)
+Historical November 7, 2026 RK4 tables (30,000 steps, 12.7M parameters, recorded on `cuda:0` with RTX 5070 Ti training noted and CPU family `Ryzen`) are preserved in **[BENCHMARK.md](BENCHMARK.md)**, linked to the immutable commit [578c79652c25da9f2169d0c4aafe9c2d192b92ef/BENCHMARK.md](https://github.com/ahanJaiswal/OTiS/blob/578c79652c25da9f2169d0c4aafe9c2d192b92ef/BENCHMARK.md) and the rendered HTML snapshot in **[exports/benchmark.html](exports/benchmark.html)** (updated at commit [292e607a745ce1d77c0e3afa28479b034dc1f45c](https://github.com/ahanJaiswal/OTiS/blob/292e607a745ce1d77c0e3afa28479b034dc1f45c/exports/benchmark.html)). The original `.pkl` checkpoint, sidecar, seed, and raw JSON (`otis/outputs/benchmark_results.json`) are missing from this repository, so those figures stand as legacy archive records only.
 
-JAX only uses NVIDIA GPUs on Linux, so the GPU path runs in **WSL2 Ubuntu**. Windows-native Python still works, but on CPU only (install `jax` instead of `jax[cuda12]`; see the comment in `requirements.txt`).
+## Setup
 
-One-time setup inside WSL (already done on this machine; the environment is `~/nh-venv`):
+Use Python 3.12 with a virtual environment.
+
+### CPU (default)
 
 ```bash
-python3 -m venv --without-pip ~/nh-venv
-curl -sSL https://bootstrap.pypa.io/get-pip.py | ~/nh-venv/bin/python
-~/nh-venv/bin/pip install -r /mnt/c/Users/annac/Desktop/Building/OTiS/requirements.txt
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+export JAX_PLATFORMS=cpu
 ```
+
+On Windows PowerShell, create and activate the environment with the following commands.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:JAX_PLATFORMS = "cpu"
+```
+
+### Linux / WSL2 NVIDIA GPU (optional)
+
+```bash
+python -m pip install -r requirements-cuda12.txt
+python -c "import jax; print(jax.devices())"
+```
+
+The CUDA 12 overlay in `requirements-cuda12.txt` matches the official [JAX installation documentation](https://docs.jax.dev/en/latest/installation.html). CUDA runtime execution was untested in this session.
 
 ## Run
 
-Start the interactive simulator, then open http://localhost:8765 in your Windows browser:
+Run all commands from the repository root with the virtual environment activated.
+
+Start the interactive web simulator at http://localhost:8765.
 
 ```bash
-wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/annac/Desktop/Building/OTiS/otis && ~/nh-venv/bin/python main.py"
+python -m otis
 ```
 
-Train headless and write the checkpoint used by the UI and the benchmark (about 3 minutes on the 5070 Ti):
+Self-checks (physics, gradients, short train, checkpoint round-trip).
 
 ```bash
-wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/annac/Desktop/Building/OTiS/otis && ~/nh-venv/bin/python main.py --no-viz --steps 30000 --lr 4e-4"
+MPLBACKEND=Agg python -m otis --check --save-dir outputs/self-check
 ```
 
-Benchmark against the industry baselines and rewrite BENCHMARK.md:
+Regression tests (plain asserts, no pytest required).
 
 ```bash
-wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/annac/Desktop/Building/OTiS/otis && ~/nh-venv/bin/python main.py --benchmark"
+python -m otis.test_regressions
 ```
 
-Self-checks (physics, gradients, short train, checkpoint round-trip):
+### Reproducible Rocket CPU work sample
+
+Unset any machine-specific `PYTHONPATH` if set, then run training, evaluation, HTML export, and figure plotting into `outputs/rocket-cpu`.
 
 ```bash
-wsl -d Ubuntu -- bash -lc "cd /mnt/c/Users/annac/Desktop/Building/OTiS/otis && MPLBACKEND=Agg ~/nh-venv/bin/python main.py --check"
+unset PYTHONPATH
+export JAX_PLATFORMS=cpu
+export OPENBLAS_NUM_THREADS=1
+export MPLBACKEND=Agg
+
+python -m otis --no-viz --size small --steps 3000 --batch-size 128 --seed 0 --log-every 500 --save-dir outputs/rocket-cpu
+python -m otis --benchmark --benchmark-folds 3 --benchmark-cases 128 --eval-seed 1 --save-dir outputs/rocket-cpu
+python -m otis --export-benchmark --save-dir outputs/rocket-cpu
+python -m otis.plot_benchmark outputs/rocket-cpu/outputs/benchmark_results.json outputs/rocket-cpu/outputs/velocity-shift.png
 ```
 
-Regression tests for the planners, API validation, About copy and the `docs/` mirror (plain asserts, no pytest needed): run `python test_regressions.py` from `otis/`.
+Repeat CPU training with this exact command produced a byte-identical `best_params.pkl`. The final copied benchmark artifacts for this work sample live at `exports/rocket-cpu-benchmark.json` and `exports/rocket-cpu-velocity-shift.png`.
 
 ## The UI
 
-- **Simulator.** Pick a vehicle (Rocket, UAV or USV) from the bar under the logo, which stays visible on the Training tab; then set its parameters in the left panel. Type the start, velocity and goal, or drag them on the map; double-click to drop a goal. Every edit re-plans immediately, and miss, effort and solve time sit side by side.
-  - **What these numbers mean** shows the time step, max acceleration, thrust-to-weight, top speed, reach in the mission time and the stiffness κ. It warns when the thrust cannot hold the vehicle up, when goals are out of reach, or when the problem will be slow to learn.
-  - **Network** says whether a network trained on exactly these physics exists. If not, **Train on these parameters** trains one.
-  - **Reset** restores the preset; **Export** / **Import** save and load a mission as JSON. Edits are remembered per vehicle in your browser.
-  - Use the play bar to fly the mission; press `R` for a random mission and `Space` to play.
-- **Training.** Shows the plant being trained (taken from the Simulator's parameters). Pick a model size (0.6 M to 51 M parameters) and the number of steps, then press Train. Watch the plan go from a large miss at step 0 to a clean burn, with the loss curve on a log scale. Pause, stop, or replay the whole evolution with the scrubber. The **Training log** table below fills in live with one row every 100, 250, 500 or 1,000 steps (time, train and validation loss, change in validation loss, mean miss, effort, gradient norm, learning rate) and exports to CSV. A run on the Rocket preset saves to `checkpoints/ui_last_run.pkl` and never overwrites the benchmark checkpoint; runs on other parameters save to `checkpoints/models/<vehicle>-<id>.pkl` and reload automatically next time.
-- **About** (the page is titled "How it works"). What OTiS does, what to try, how the network turns a mission into 50 commands, what fly-through and effort mean, and the limits of E-guidance. Equations and implementation detail sit in a collapsed **Technical details** section. The About content is the same locally and on the hosted demo.
+- **Simulator.** Pick Rocket, UAV, or USV under the logo and adjust parameters in the left panel. Edit start, velocity, and goal by typing or dragging, or double-click to drop a goal. Every edit re-plans immediately with miss, effort, and solve time side by side.
+  - **What these numbers mean** reports time step, max acceleration, thrust-to-weight, top speed, reach over the mission time, and stiffness `κ`, with warnings for insufficient thrust, unreachable goals, or slow learning.
+  - **Network** shows whether a checkpoint matches the active physics and offers **Train on these parameters** for custom plants.
+  - **Reset** restores preset defaults, and **Export** / **Import** save and load missions as JSON. Browser storage remembers edits per vehicle.
+  - Press `R` for a random mission and `Space` to fly the mission from the play bar.
+- **Training.** Displays the plant from the Simulator tab. Choose a model size (0.6 M to 51 M parameters) and step count, then press Train to watch the plan evolve with a log-scale loss curve, pause/stop controls, and a replay scrubber. The **Training log** records elapsed time, train/validation loss, validation delta, mean miss, effort, gradient norm, and learning rate every 100, 250, 500, or 1,000 steps with CSV export. Rocket preset runs save to `checkpoints/ui_last_run.pkl`, and custom plant runs save to `checkpoints/models/<vehicle>-<id>.pkl`.
+- **About** (titled "How it works"). Summarizes OTiS, the network architecture, fly-through and effort definitions, E-guidance limits, and a collapsed **Technical details** section.
 
-**Benchmark for slides.** The benchmark is not on the website. Every `python main.py --benchmark` run also writes `exports/benchmark.html`, a standalone page (no JavaScript, numbers as plain text) to screenshot or edit for slides. `python main.py --export-benchmark` rebuilds it from the last run without re-benchmarking; re-exporting overwrites the file, so copy it before editing.
-
-The interface uses a charcoal background (`#333333`), a gold accent (`#f0bc5a`) and square boxes with thin outlines and no shadows, inspired by Wolfram|Alpha, with Newsreader titles and Source Sans 3 for UI type. It is plain HTML, CSS and JS in `otis/web/`, served by Python's standard library, so there is no build step.
+The interface uses plain HTML, CSS, and JS in `otis/web/`, served by Python's standard library with a charcoal background (`#333333`), gold accent (`#f0bc5a`), square outlined boxes, Newsreader titles, and Source Sans 3 body text.
 
 ## The hosted demo
 
-Edit the UI only in `otis/web/`. Running `python build_site.py` from `otis/` copies it to `docs/`, an exact mirror, and to `../OTiS-site/`, a separate repository that Vercel deploys to https://otis-site-mu.vercel.app/. (`docs/` is not currently published with GitHub Pages.) The Vercel copy adds `<meta name="otis-deploy" content="static">` and the `otis/web/demo/` folder. With that tag, `app.js` sends its API calls to `web/demo.js` instead of Python, so the hosted site needs no server:
+The live static demo at https://otis-site-mu.vercel.app/ deploys from the separate repository [MadhavAnnachi/OTiS-site](https://github.com/MadhavAnnachi/OTiS-site), which owns the static `demo.js` frontend, exported preset model binaries, and replay JSON. Browser loading and local preview from the `OTiS-site` clone root were both confirmed.
 
-- **Classical planners:** the exact KKT optimum and E-guidance run in the browser from `plant.js`, for any parameters.
-- **Network:** each preset vehicle's trained network (small, 584K parameters) runs in the browser from its exported weights. `check_web_demo.py` (or `node check_web_demo.js`) confirms the browser forward pass matches Flax; the current weights agree to within 2×10⁻⁶.
-- **Training:** the Training tab is labelled "Simulated training on an NVIDIA RTX 5070 Ti". Pressing Train replays the real GPU run recorded for that preset, at its recorded speed: loss curves, log rows, evolution and the showcase plan.
-- **Edited parameters:** if a visitor moves the parameters away from a preset, only the classical planners run; the network and training need the local server.
-- **Re-recording:** `python record_web_demo.py --steps 20000` (from `otis/`) re-records the runs. It trains in a temporary folder and needs the GPU, so stop the local server first to free GPU memory. Then run `build_site.py` and commit `OTiS-site` to redeploy.
+```bash
+python -m http.server 8000
+```
+
+Helper scripts (`build_site.py`, `record_web_demo.py`, `check_web_demo.py`/`.js`) are absent from this fork, `MadhavAnnachi/OTiS`, and `MadhavAnnachi/OTiS-site`. The `docs/` directory in this repository holds an unpublished static mirror of `otis/web/` plus `demo.png`.
+
+- **Classical planners.** Exact KKT and E-guidance run in the browser via `plant.js`, including for edited parameters.
+- **Preset network inference.** Unmodified Rocket, UAV, and USV presets run pre-exported weights in the browser through `demo.js`.
+- **Training tab.** Pressing Train replays a previously recorded NVIDIA RTX 5070 Ti run from JSON (loss curves, log rows, evolution, and showcase plan).
+- **Edited parameters.** Custom parameters run the classical planners in the browser. Neural inference and live training run through the local Python server (`python -m otis`).
 
 ## Physics and parameters
 
-Every plan is 50 commands spread evenly over the mission time (time step h = mission time ÷ 50). Units are SI.
-
-**Thrust plants (Rocket, UAV, USV).** All three presets are two-dimensional point masses: state `[x, y, vx, vy]`, throttle `[ux, uy]` in `[-1, 1]` per axis, with no attitude, obstacles or detailed aerodynamics:
+Every plan consists of 50 commands spaced evenly over the mission time (`h = mission time ÷ 50`) in SI units. All three presets are 2D point masses with state `[x, y, vx, vy]`, throttle `[ux, uy]` in `[-1, 1]` per axis, and no attitude, obstacles, or detailed aerodynamics.
 
     dp/dt = v
     dv/dt = (F_max / m)·u − (c / m)·v − [0, g]
 
-**Exact transition.** Python (`simulator.py`, `vehicles.py`) and the browser (`plant.js`) step this model with an exact linear zero-order-hold transition: thrust is held constant over each step and the linear equation is solved in closed form, gravity and drag included. With k = c/m, a = (F_max/m)·u − [0, g] and e = exp(−k·h):
+Python (`simulator.py`, `vehicles.py`) and the browser (`plant.js`) step the dynamics using an exact linear zero-order-hold (ZOH) transition with thrust held constant over each step. With `k = c/m`, `a = (F_max/m)·u − [0, g]`, and `e = exp(−k·h)`:
 
     p_next = p + τ·v + q·a,   v_next = e·v + τ·a,   τ = (1 − e)/k,   q = (h − τ)/k
 
-The code uses `expm1` and a small-drag series so these stay accurate when drag is tiny; at zero drag τ = h and q = h²/2. This replaced the earlier RK4 integrator and its sub-steps. "Exact" refers to this simplified model, up to floating-point precision, not to real flight.
-
-**Stiffness guard.** The old RK4 admission rule is kept as the supported parameter range: settings with drag/mass × time step > 32 (what would have needed more than 64 RK4 sub-steps) are rejected with an explanation. The server, the in-browser planners and the training simulator use the same rule.
-
-The plant stays linear for any parameter choice, so the convex program and its exact KKT optimum apply everywhere, and the network can be trained on it through the differentiable JAX simulator. A network is valid only for the physics and objective it was trained on (thrust/mass, gravity, drag/mass, mission time, λ); OTiS matches networks to parameters automatically.
+The code uses `expm1` and a small-drag series for numerical accuracy near zero drag, where `τ = h` and `q = h²/2`. This exact ZOH transition applies to the simplified linear model up to floating-point precision and replaced the earlier RK4 integrator. The historical RK4 admission rule remains as the supported range guard, rejecting settings with `(drag/mass) × h > 32` across the server, browser planners, and training simulator.
 
 | Preset | Key parameters | λ |
 | --- | --- | --- |
-| Rocket | 1 kg, 1 N, vacuum, 4 s, ±2 m (the published network's plant) | 0.01 |
+| Rocket | 1 kg, 1 N, vacuum, 4 s, ±2 m | 0.01 |
 | UAV | 1.5 kg, 30 N, drag 0.3 N·s/m, g = 9.81 m/s², 4 s, ±10 m | 0.1 |
 | USV | 20 kg, 40 N, drag 15 N·s/m, top-down (no gravity), 25 s, ±25 m | 0.1 |
 
-All presets, limits and help text live in one file, [`otis/web/vehicles.json`](otis/web/vehicles.json), read by both Python and the browser.
+All presets, limits, and help text live in [`otis/web/vehicles.json`](otis/web/vehicles.json).
 
-**Objective.** J = ‖p_50 − goal‖² + λ·Σ‖u_k‖². There is no terminal-velocity term, and a miss is penalized rather than forbidden, so even the optimum trades a little accuracy for less effort.
-
-**E-guidance.** The Apollo-heritage baseline is a bounded steering law that keeps aiming at the goal within the thrust limit. It is not a reachability guarantee: saturation and drag compensation can make it miss even reachable goals, and it does not match a final velocity either.
-
-**Stiffness κ.** κ = 1 + ‖b‖²/λ is the condition number of the planning problem, where b is how much each command moves the endpoint. It predicts how fast the network can learn the effort/accuracy trade-off. An earlier measurement on the UAV preset at 3,000 training steps (recorded in SOURCES.md and RESEARCH.md, not part of the current benchmark run): at λ = 0.01 (κ ≈ 3.9×10⁴) the mean gap to the optimum was 495%, at λ = 0.1 4.2%, and at λ = 1 0.02%. High thrust-to-weight with a small λ is the hard case; raise λ or train longer.
+The objective is `J = ‖p_50 − goal‖² + λ·Σ‖u_k‖²` with free terminal velocity. E-guidance is a bounded steering law that aims at the goal within the thrust limit, missing when saturation or drag compensation prevents reachability, with free final velocity. Problem stiffness `κ = 1 + ‖b‖²/λ` tracks learning difficulty, where `b` maps commands to endpoint displacement. Earlier UAV measurements at 3,000 steps recorded in `SOURCES.md` and `RESEARCH.md` reported mean gap `495%` at `λ = 0.01` (`κ ≈ 3.9×10⁴`), `4.2%` at `λ = 0.1`, and `0.02%` at `λ = 1`.
 
 ## Files
 
@@ -146,30 +164,27 @@ All paths are in `otis/`.
 
 | File | Role |
 | --- | --- |
-| `config.py` | Shared constants: 50 steps, default time step, model sizes, training and benchmark settings |
-| `simulator.py` | Exact zero-order-hold step for any thrust plant `(F/m, g, c/m)`, `lax.scan` rollout, closed-form terminal map |
-| `network.py` | Residual MLP (pre-LayerNorm, GELU), physics-informed input features, tanh-bounded thrust |
-| `loss.py` | J = ‖p_T − goal‖² + λ‖U‖², batched with `vmap` |
-| `train.py` | AdamW + warmup-cosine + clipping, pause/stop hooks, best checkpoint |
+| `config.py` | Shared constants for horizon, default step, model sizes, training, and benchmark settings |
+| `simulator.py` | Exact ZOH step for any thrust plant `(F/m, g, c/m)`, `lax.scan` rollout, closed-form terminal map |
+| `network.py` | Residual MLP (pre-LayerNorm, GELU), physics-informed features, tanh-bounded thrust |
+| `loss.py` | `J = ‖p_T − goal‖² + λ‖U‖²`, batched with `vmap` |
+| `train.py` | AdamW, warmup-cosine schedule, gradient clipping, pause/stop hooks, best checkpoint |
 | `baselines.py` | Convex guidance (CVXPY + Clarabel/OSQP), exact KKT optimum, Apollo E-guidance |
-| `vehicles.py` | Parameters → plant spec, derived readouts, classical planners and scoring for every vehicle |
-| `evaluate.py` | Benchmark, deltas, k-fold generalization, cross-validation, writes BENCHMARK.md |
-| `export_benchmark.py` | Writes `exports/benchmark.html`, the standalone editable benchmark page for slides |
-| `benchmarks.py` | Writes the fixed benchmark missions with their optimal objectives (`--write-benchmark`) |
-| `server.py` + `web/` | Interactive UI; keeps one trained network per plant and trains new ones on request |
-| `web/plant.js` | In-browser plant, KKT optimum and E-guidance (same physics as Python) |
-| `web/demo.js` | Hosted-demo backend: in-browser networks and recorded training replays |
-| `web/vehicles.json` | Presets, editable parameters, limits and help text (shared by Python and the UI) |
-| `build_site.py` | Copies `web/` to `docs/` and to the `OTiS-site` repository for Vercel |
-| `record_web_demo.py` | Trains and records the small preset networks used by the hosted demo (GPU) |
-| `check_web_demo.py` / `.js` | Checks that `demo.js` reproduces the Flax network |
-| `test_regressions.py` | Regression tests for physics, API validation, copy and mirrors |
+| `vehicles.py` | Parameters to plant spec, derived readouts, classical planners, and scoring |
+| `evaluate.py` | Benchmark, deltas, k-fold generalization, cross-validation, writes `BENCHMARK.md` |
+| `export_benchmark.py` | Writes standalone HTML benchmark export |
+| `plot_benchmark.py` | Generates summary PNG figure from `benchmark_results.json` |
+| `benchmarks.py` | Writes fixed benchmark missions with optimal objectives (`--write-benchmark`) |
+| `server.py` + `web/` | Interactive UI keeping one trained network per plant and training custom plants on request |
+| `web/plant.js` | In-browser plant, KKT optimum, and E-guidance |
+| `web/vehicles.json` | Shared presets, editable parameters, limits, and help text |
+| `test_regressions.py` | Plain-assert regression tests for physics, API validation, copy, and mirrors |
 | `main.py` | CLI entry point |
-| `visualize.py` | Legacy Matplotlib window (`--legacy-window`) and the headless report figure |
+| `visualize.py` | Legacy Matplotlib window (`--legacy-window`) and headless report figure |
 
 ## Useful flags
 
-These train and benchmark the Rocket preset from the command line. For other parameters, use the UI.
+These apply to `python -m otis` for the Rocket preset from the command line.
 
 ```text
 --size {small,medium,large,xl}   network preset (default large, ~13M params)
@@ -177,16 +192,24 @@ These train and benchmark the Rocket preset from the command line. For other par
 --batch-size 1024                missions per update
 --lr 6e-4                        peak learning rate
 --lambda-fuel 0.01               effort (fuel-proxy) weight
+--seed 0                         random seed
 --velocity-limit 0.5             initial-velocity range (0 = start at rest)
 --position-limit 2               half-width of the start/goal square
---no-viz | --benchmark | --export-benchmark | --check | --write-benchmark | --legacy-window
+--save-dir <dir>                 directory for checkpoints and figures
+--checkpoint <path>              path for the best-parameter checkpoint
+--log-every 50                   logging interval in steps
+--benchmark                      run benchmark evaluation
+--benchmark-folds 5              number of held-out folds
+--benchmark-cases 1000           missions per held-out fold
+--eval-seed 1                    evaluation PRNG seed
+--export-benchmark               write standalone benchmark HTML
+--no-viz | --check | --legacy-window
 --port 8765  --host 127.0.0.1  --autotrain
 ```
 
-
 ## Contributors
 
-- [@ahanJaiswal](https://github.com/ahanJaiswal) — originated the hackathon idea, led the mathematical and physical reasoning behind the simulator and neural network, and contributed substantially to UI design.
-- [@MadhavAnnachi](https://github.com/MadhavAnnachi) — carried out neural network training as part of the team’s division of work.
+- [@ahanJaiswal](https://github.com/ahanJaiswal) originated the hackathon idea, led the mathematical and physical reasoning behind the simulator and neural network, and contributed substantially to UI design.
+- [@MadhavAnnachi](https://github.com/MadhavAnnachi) carried out neural network training as part of the team's division of work.
 
-Development included in-person collaboration on shared machines, so commit authorship does not fully reflect individual contributions. These descriptions highlight the division of work rather than exhaustively listing each person’s contributions.
+Development included in-person collaboration on shared machines, so commit authorship does not fully reflect individual contributions. These descriptions highlight the division of work across the team.
